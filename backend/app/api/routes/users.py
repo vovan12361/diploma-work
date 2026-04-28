@@ -20,6 +20,7 @@ from app.models import (
     UserCreate,
     UserPublic,
     UserRegister,
+    UserRole,
     UsersPublic,
     UserUpdate,
     UserUpdateMe,
@@ -27,6 +28,12 @@ from app.models import (
 from app.utils import generate_new_account_email, send_email
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+
+def _compose_full_name(first_name: str | None, last_name: str | None) -> str | None:
+    parts = [first_name or "", last_name or ""]
+    full_name = " ".join(part.strip() for part in parts if part and part.strip()).strip()
+    return full_name or None
 
 
 @router.get(
@@ -92,6 +99,14 @@ def update_user_me(
                 status_code=409, detail="User with this email already exists"
             )
     user_data = user_in.model_dump(exclude_unset=True)
+
+    if "full_name" not in user_data:
+        first_name = user_data.get("first_name", current_user.first_name)
+        last_name = user_data.get("last_name", current_user.last_name)
+        composed_name = _compose_full_name(first_name, last_name)
+        if composed_name is not None:
+            user_data["full_name"] = composed_name
+
     current_user.sqlmodel_update(user_data)
     session.add(current_user)
     session.commit()
@@ -153,27 +168,57 @@ def register_user(session: SessionDep, user_in: UserRegister) -> Any:
             status_code=400,
             detail="The user with this email already exists in the system",
         )
-    user_create = UserCreate.model_validate(user_in)
+
+    user_payload = user_in.model_dump(exclude_unset=True)
+    if not user_payload.get("full_name"):
+        user_payload["full_name"] = _compose_full_name(
+            user_payload.get("first_name"), user_payload.get("last_name")
+        )
+
+    user_create = UserCreate.model_validate(user_payload)
     user = crud.create_user(session=session, user_create=user_create)
     return user
 
 
+@router.get("/mentors", response_model=UsersPublic)
+def read_mentors(
+    session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
+) -> UsersPublic:
+    """
+    Retrieve mentors available on the platform.
+    """
+
+    count_statement = (
+        select(func.count()).select_from(User).where(User.role == UserRole.MENTOR)
+    )
+    count = session.exec(count_statement).one()
+
+    statement = (
+        select(User)
+        .where(User.role == UserRole.MENTOR)
+        .order_by(col(User.created_at).desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    users = session.exec(statement).all()
+
+    if not current_user.is_active:
+        raise HTTPException(status_code=400, detail="Inactive user")
+
+    return UsersPublic(data=users, count=count)
+
+
 @router.get("/{user_id}", response_model=UserPublic)
 def read_user_by_id(
-    user_id: uuid.UUID, session: SessionDep, current_user: CurrentUser
+    user_id: uuid.UUID, session: SessionDep, _current_user: CurrentUser
 ) -> Any:
     """
     Get a specific user by id.
     """
     user = session.get(User, user_id)
-    if user == current_user:
-        return user
-    if not current_user.is_superuser:
-        raise HTTPException(
-            status_code=403,
-            detail="The user doesn't have enough privileges",
-        )
     if user is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if not user.is_active:
         raise HTTPException(status_code=404, detail="User not found")
     return user
 
