@@ -44,6 +44,12 @@ class TeamRole(str, Enum):
     MENTOR = "mentor"
 
 
+class TeamInviteStatus(str, Enum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
 class ApplicationStatus(str, Enum):
     PENDING = "pending"
     ACCEPTED = "accepted"
@@ -475,6 +481,71 @@ class TeamPublic(TeamBase):
 
 class TeamsPublic(SQLModel):
     data: list[TeamPublic]
+    count: int
+
+
+# Team Invite Models
+class TeamInviteBase(SQLModel):
+    role: TeamRole = Field(
+        sa_type=SAEnum(
+            TeamRole,
+            name="teamrole",
+            values_callable=lambda roles: [r.value for r in roles],
+        ),
+    )
+    status: TeamInviteStatus = Field(
+        default=TeamInviteStatus.PENDING,
+        sa_type=SAEnum(
+            TeamInviteStatus,
+            name="teaminvitestatus",
+            values_callable=lambda statuses: [s.value for s in statuses],
+        ),
+    )
+    message: str | None = Field(default=None, max_length=2000)
+
+
+class TeamInviteCreate(SQLModel):
+    invitee_id: uuid.UUID
+    role: TeamRole = TeamRole.MEMBER
+    message: str | None = Field(default=None, max_length=2000)
+
+
+class TeamInviteUpdate(SQLModel):
+    status: TeamInviteStatus
+
+
+class TeamInvite(TeamInviteBase, table=True):
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    project_id: uuid.UUID = Field(
+        foreign_key="project.id", nullable=False, ondelete="CASCADE", index=True
+    )
+    inviter_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE", index=True
+    )
+    invitee_id: uuid.UUID = Field(
+        foreign_key="user.id", nullable=False, ondelete="CASCADE", index=True
+    )
+    created_at: datetime | None = Field(
+        default_factory=get_datetime_utc,
+        sa_type=DateTime(timezone=True),  # type: ignore
+    )
+    updated_at: datetime | None = Field(
+        default_factory=get_datetime_utc,
+        sa_type=DateTime(timezone=True),  # type: ignore
+    )
+
+
+class TeamInvitePublic(TeamInviteBase):
+    id: uuid.UUID
+    project_id: uuid.UUID
+    inviter_id: uuid.UUID
+    invitee_id: uuid.UUID
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class TeamInvitesPublic(SQLModel):
+    data: list[TeamInvitePublic]
     count: int
 
 

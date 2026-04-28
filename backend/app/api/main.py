@@ -4,6 +4,7 @@ from app.api.routes import (
     admin,
     applications,
     chat,
+    invites,
     items,
     login,
     milestones,
@@ -34,6 +35,7 @@ api_router.include_router(notifications.router)
 api_router.include_router(search.router)
 api_router.include_router(admin.router)
 api_router.include_router(chat.router)
+api_router.include_router(invites.router)
 
 
 if settings.ENVIRONMENT == "local":

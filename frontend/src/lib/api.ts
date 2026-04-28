@@ -352,6 +352,29 @@ export const searchAPI = {
   },
 };
 
+// Invites API
+export const invitesAPI = {
+  create: async (projectId: string, data: { invitee_id: string; role: string; message?: string }) => {
+    const response = await apiClient.post(`/projects/${projectId}/invites`, data);
+    return response.data;
+  },
+
+  getMyInvites: async (params?: { status?: string; skip?: number; limit?: number }) => {
+    const response = await apiClient.get('/invites', { params });
+    return response.data;
+  },
+
+  getById: async (inviteId: string) => {
+    const response = await apiClient.get(`/invites/${inviteId}`);
+    return response.data;
+  },
+
+  respond: async (inviteId: string, status: 'accepted' | 'rejected') => {
+    const response = await apiClient.patch(`/invites/${inviteId}`, { status });
+    return response.data;
+  },
+};
+
 // Chat API
 export const chatAPI = {
   getConversations: async (params?: {

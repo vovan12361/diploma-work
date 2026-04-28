@@ -26,6 +26,7 @@ interface ChatConversationView {
   unread: number;
   online: boolean;
   source: ConversationSource;
+  participantId?: string;
 }
 
 interface ChatMessageView {
@@ -91,6 +92,23 @@ interface SearchUser {
 
 interface SearchUsersResponse {
   data: SearchUser[];
+  count: number;
+}
+
+interface TeamInvitePublic {
+  id: string;
+  project_id: string;
+  inviter_id: string;
+  invitee_id: string;
+  role: string;
+  status: "pending" | "accepted" | "rejected";
+  message: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+interface ProjectsResponse {
+  data: Array<{ id: string; name: string }>;
   count: number;
 }
 
@@ -283,6 +301,7 @@ function mapApiConversation(
     unread: 0,
     online: false,
     source: "api",
+    participantId: conversation.participant_id,
   };
 }
 
@@ -315,6 +334,14 @@ export function MessagesPage() {
   const [userSearchResults, setUserSearchResults] = useState<SearchUser[]>([]);
   const [isSearchingUsers, setIsSearchingUsers] = useState(false);
   const [isCreatingChat, setIsCreatingChat] = useState(false);
+  const [showInviteDialog, setShowInviteDialog] = useState(false);
+  const [inviteProjects, setInviteProjects] = useState<Array<{ id: string; name: string }>>([]);
+  const [inviteProjectId, setInviteProjectId] = useState("");
+  const [inviteRole, setInviteRole] = useState("member");
+  const [inviteMessage, setInviteMessage] = useState("");
+  const [isLoadingProjects, setIsLoadingProjects] = useState(false);
+  const [inviteDetails, setInviteDetails] = useState<Record<string, TeamInvitePublic>>({});
+  const [inviteLoading, setInviteLoading] = useState<Record<string, boolean>>({});
 
   const selectedChat = useMemo(
     () => conversations.find((conversation) => conversation.id === selectedChatId) ?? null,
@@ -334,6 +361,17 @@ export function MessagesPage() {
       );
     });
   }, [conversations, searchQuery]);
+
+  const inviteTagRegex = /\[INVITE:([a-f0-9-]+)\]/i;
+  const parseInviteMessage = (text: string) => {
+    const match = text.match(inviteTagRegex);
+    if (!match) {
+      return null;
+    }
+    const inviteId = match[1];
+    const cleanedText = text.replace(match[0], "").trim();
+    return { inviteId, cleanedText };
+  };
 
   useEffect(() => {
     if (!authToken) {
@@ -376,6 +414,41 @@ export function MessagesPage() {
       cancelled = true;
     };
   }, [authToken, searchQuery, currentUserId]);
+
+  useEffect(() => {
+    if (!authToken || !showInviteDialog || !currentUserId) {
+      return;
+    }
+    if (inviteProjects.length > 0) {
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingProjects(true);
+    apiRequest<ProjectsResponse>(`/projects?owner_id=${currentUserId}&limit=50`, authToken)
+      .then((response) => {
+        if (cancelled) {
+          return;
+        }
+        setInviteProjects(response.data);
+        if (response.data.length && !inviteProjectId) {
+          setInviteProjectId(response.data[0].id);
+          setInviteMessage(`Приглашаю тебя в проект «${response.data[0].name}».`);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setInviteProjects([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingProjects(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, showInviteDialog, currentUserId, inviteProjects.length, inviteProjectId]);
 
   useEffect(() => {
     if (!authToken) {
@@ -497,6 +570,33 @@ export function MessagesPage() {
   }, [authToken, currentUserId, selectedChat]);
 
   useEffect(() => {
+    if (!authToken || messages.length === 0) {
+      return;
+    }
+    const inviteIds = messages
+      .map((message) => parseInviteMessage(message.text))
+      .filter((invite) => invite?.inviteId)
+      .map((invite) => invite?.inviteId as string);
+
+    inviteIds.forEach((inviteId) => {
+      if (inviteDetails[inviteId] || inviteLoading[inviteId]) {
+        return;
+      }
+      setInviteLoading((prev) => ({ ...prev, [inviteId]: true }));
+      apiRequest<TeamInvitePublic>(`/invites/${inviteId}`, authToken)
+        .then((invite) => {
+          setInviteDetails((prev) => ({ ...prev, [inviteId]: invite }));
+        })
+        .catch(() => {
+          setInviteDetails((prev) => ({ ...prev, [inviteId]: undefined as any }));
+        })
+        .finally(() => {
+          setInviteLoading((prev) => ({ ...prev, [inviteId]: false }));
+        });
+    });
+  }, [authToken, messages, inviteDetails, inviteLoading]);
+
+  useEffect(() => {
     if (!authToken || !selectedChat || selectedChat.source !== "api") {
       return;
     }
@@ -600,6 +700,93 @@ export function MessagesPage() {
       setMessageText("");
     } catch {
       setChatError("Не удалось отправить сообщение. Проверьте подключение.");
+    }
+  };
+
+  const handleSendInvite = async () => {
+    if (!authToken || !selectedChat?.participantId || !inviteProjectId) {
+      return;
+    }
+    setChatError(null);
+    try {
+      const invite = await apiRequest<TeamInvitePublic>(
+        `/projects/${inviteProjectId}/invites`,
+        authToken,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            invitee_id: selectedChat.participantId,
+            role: inviteRole,
+            message: inviteMessage,
+          }),
+        },
+      );
+      const inviteTag = `[INVITE:${invite.id}]`;
+      const content = `${inviteTag} ${inviteMessage}`;
+      const sentMessage = await apiRequest<ChatApiMessage>(
+        `/chat/conversations/${selectedChat.id}/messages`,
+        authToken,
+        {
+          method: "POST",
+          body: JSON.stringify({ content }),
+        },
+      );
+      const mappedMessage = mapApiMessage(sentMessage, currentUserId);
+      setMessages((currentMessages) => [...currentMessages, mappedMessage]);
+      setConversations((currentConversations) => {
+        return currentConversations.map((conversation) => {
+          if (conversation.id !== selectedChat.id) {
+            return conversation;
+          }
+          return {
+            ...conversation,
+            lastMessage: mappedMessage.text,
+            time: mappedMessage.time,
+          };
+        });
+      });
+      setShowInviteDialog(false);
+      setInviteMessage("");
+      setInviteRole("member");
+    } catch {
+      setChatError("Не удалось отправить приглашение.");
+    }
+  };
+
+  const handleInviteResponse = async (inviteId: string, status: "accepted" | "rejected") => {
+    if (!authToken) {
+      return;
+    }
+    try {
+      const updatedInvite = await apiRequest<TeamInvitePublic>(
+        `/invites/${inviteId}`,
+        authToken,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        },
+      );
+      setInviteDetails((prev) => ({ ...prev, [inviteId]: updatedInvite }));
+    } catch {
+      setChatError("Не удалось обновить приглашение.");
+    }
+  };
+
+  const handleCancelInvite = async (inviteId: string) => {
+    if (!authToken) {
+      return;
+    }
+    try {
+      await apiRequest(`/invites/${inviteId}`, authToken, { method: "DELETE" });
+      setInviteDetails((prev) => {
+        const next = { ...prev };
+        if (next[inviteId]) {
+          next[inviteId] = { ...next[inviteId], status: "rejected" };
+        }
+        return next;
+      });
+    } catch {
+      setChatError("Не удалось отозвать приглашение.");
     }
   };
 
@@ -760,9 +947,19 @@ export function MessagesPage() {
               <p className="text-sm text-muted-foreground">{selectedChat?.role ?? ""}</p>
             </div>
           </div>
-          <Button variant="ghost" size="icon">
-            <MoreVertical className="w-5 h-5" />
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowInviteDialog(true)}
+              disabled={!selectedChat?.participantId}
+            >
+              Пригласить в проект
+            </Button>
+            <Button variant="ghost" size="icon">
+              <MoreVertical className="w-5 h-5" />
+            </Button>
+          </div>
         </div>
 
         <div className="border-b border-border bg-card/60 px-6 py-3 space-y-2">
@@ -788,7 +985,16 @@ export function MessagesPage() {
         {/* Messages */}
         <ScrollArea className="flex-1 p-6">
           <div className="space-y-4 max-w-4xl mx-auto">
-            {messages.map((message) => (
+            {messages.map((message) => {
+              const inviteMeta = parseInviteMessage(message.text);
+              const invite = inviteMeta ? inviteDetails[inviteMeta.inviteId] : undefined;
+              const cleanedText = inviteMeta?.cleanedText || message.text;
+              const isInviteMessage = Boolean(inviteMeta);
+              const isInvitee = invite?.invitee_id === currentUserId;
+              const isInviter = invite?.inviter_id === currentUserId;
+              const isPending = invite?.status === "pending";
+
+              return (
               <div
                 key={message.id}
                 className={`flex ${message.isMine ? "justify-end" : "justify-start"}`}
@@ -805,7 +1011,54 @@ export function MessagesPage() {
                       {message.sender}
                     </p>
                   )}
-                  <p className="text-sm">{message.text}</p>
+                  {isInviteMessage ? (
+                    <div className="space-y-3">
+                      <p className="text-sm">{cleanedText}</p>
+                      {invite && (
+                        <div className="flex flex-col gap-2">
+                          {isPending ? (
+                            isInvitee ? (
+                              <div className="flex gap-2">
+                                <Button
+                                  size="sm"
+                                  className="flex-1"
+                                  onClick={() => handleInviteResponse(invite.id, "accepted")}
+                                >
+                                  Принять
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="flex-1"
+                                  onClick={() => handleInviteResponse(invite.id, "rejected")}
+                                >
+                                  Отказаться
+                                </Button>
+                              </div>
+                            ) : isInviter ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleCancelInvite(invite.id)}
+                              >
+                                Отозвать приглашение
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                Ожидает ответа
+                              </span>
+                            )
+                          ) : (
+                            <span className="text-xs text-muted-foreground">
+                              {invite.status === "accepted" ? "Приглашение принято" : "Приглашение отклонено"}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-sm">{message.text}</p>
+                  )}
                   <p
                     className={`text-xs mt-2 ${
                       message.isMine 
@@ -817,7 +1070,7 @@ export function MessagesPage() {
                   </p>
                 </div>
               </div>
-            ))}
+            )})}
             {!messages.length && (
               <p className="text-sm text-muted-foreground text-center py-8">
                 Сообщений пока нет. Начните диалог первым.
@@ -857,6 +1110,88 @@ export function MessagesPage() {
             </Button>
           </div>
         </div>
+
+        {showInviteDialog && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div
+              className="fixed inset-0 bg-black/70"
+              onClick={() => setShowInviteDialog(false)}
+            />
+            <div className="relative z-50 w-full max-w-lg rounded-lg border border-border bg-card p-6 space-y-4">
+              <div>
+                <h3 className="text-lg font-semibold">Пригласить в проект</h3>
+                <p className="text-sm text-muted-foreground">
+                  Выберите проект и отправьте приглашение в чат.
+                </p>
+              </div>
+              {isLoadingProjects ? (
+                <p className="text-sm text-muted-foreground">Загрузка проектов...</p>
+              ) : inviteProjects.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  У вас пока нет проектов для приглашения.
+                </p>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Проект</label>
+                    <select
+                      className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                      value={inviteProjectId}
+                      onChange={(event) => {
+                        const nextId = event.target.value;
+                        setInviteProjectId(nextId);
+                        const project = inviteProjects.find((item) => item.id === nextId);
+                        if (project) {
+                          setInviteMessage(`Приглашаю тебя в проект «${project.name}».`);
+                        }
+                      }}
+                    >
+                      {inviteProjects.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Роль</label>
+                    <select
+                      className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                      value={inviteRole}
+                      onChange={(event) => setInviteRole(event.target.value)}
+                    >
+                      <option value="member">Участник</option>
+                      <option value="co_founder">Сооснователь</option>
+                      <option value="advisor">Советник</option>
+                      <option value="mentor">Ментор</option>
+                      <option value="part_time">Part-time</option>
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">Сообщение</label>
+                    <Textarea
+                      rows={3}
+                      value={inviteMessage}
+                      onChange={(event) => setInviteMessage(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex gap-3">
+                    <Button className="flex-1" onClick={() => void handleSendInvite()}>
+                      Отправить
+                    </Button>
+                    <Button
+                      variant="outline"
+                      className="flex-1"
+                      onClick={() => setShowInviteDialog(false)}
+                    >
+                      Отмена
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

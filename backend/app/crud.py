@@ -22,6 +22,10 @@ from app.models import (
     TeamMemberCreate,
     TeamMemberBase,
     TeamMemberPublic,
+    TeamInvite,
+    TeamInviteCreate,
+    TeamInvitePublic,
+    TeamInviteStatus,
     TeamRole,
     Application,
     ApplicationCreate,
@@ -238,6 +242,77 @@ def update_team_member_role(
 def remove_team_member(*, session: Session, db_member: TeamMember) -> None:
     session.delete(db_member)
     session.commit()
+
+
+# Team Invite CRUD
+def create_team_invite(
+    *,
+    session: Session,
+    project_id: uuid.UUID,
+    inviter_id: uuid.UUID,
+    invitee_id: uuid.UUID,
+    role: TeamRole,
+    message: str | None,
+) -> TeamInvite:
+    db_invite = TeamInvite(
+        project_id=project_id,
+        inviter_id=inviter_id,
+        invitee_id=invitee_id,
+        role=role,
+        message=message,
+    )
+    session.add(db_invite)
+    session.commit()
+    session.refresh(db_invite)
+    return db_invite
+
+
+def get_team_invite(*, session: Session, invite_id: uuid.UUID) -> TeamInvite | None:
+    return session.get(TeamInvite, invite_id)
+
+
+def get_project_invites(
+    *,
+    session: Session,
+    project_id: uuid.UUID,
+    status: TeamInviteStatus | None = None,
+    skip: int = 0,
+    limit: int = 100,
+) -> list[TeamInvite]:
+    statement = select(TeamInvite).where(TeamInvite.project_id == project_id)
+    if status:
+        statement = statement.where(TeamInvite.status == status)
+    statement = statement.offset(skip).limit(limit)
+    return list(session.exec(statement).all())
+
+
+def get_user_invites(
+    *,
+    session: Session,
+    user_id: uuid.UUID,
+    status: TeamInviteStatus | None = None,
+    skip: int = 0,
+    limit: int = 100,
+) -> list[TeamInvite]:
+    statement = select(TeamInvite).where(TeamInvite.invitee_id == user_id)
+    if status:
+        statement = statement.where(TeamInvite.status == status)
+    statement = statement.offset(skip).limit(limit)
+    return list(session.exec(statement).all())
+
+
+def update_team_invite(
+    *,
+    session: Session,
+    db_invite: TeamInvite,
+    status: TeamInviteStatus,
+) -> TeamInvite:
+    db_invite.status = status
+    db_invite.updated_at = datetime.now(timezone.utc)
+    session.add(db_invite)
+    session.commit()
+    session.refresh(db_invite)
+    return db_invite
 
 
 # ============================================================================
