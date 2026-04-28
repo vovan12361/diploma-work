@@ -462,6 +462,8 @@ class TeamMemberPublic(TeamMemberBase):
     user_id: uuid.UUID
     team_id: uuid.UUID
     joined_at: datetime | None = None
+    full_name: str | None = None
+    email: str | None = None
 
 
 class TeamPublic(TeamBase):

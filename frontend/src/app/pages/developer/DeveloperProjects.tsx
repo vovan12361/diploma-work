@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
@@ -41,12 +41,25 @@ function getPriorityBadgeClass(priority: TaskPriority) {
 
 interface KanbanColumnProps {
   title: string;
+  status: TaskStatus;
   tasks: Task[];
   isUpdating: boolean;
   onStatusChange: (task: Task, status: TaskStatus) => void;
+  onDragStart: (event: DragEvent, task: Task) => void;
+  onDragOver: (event: DragEvent) => void;
+  onDrop: (event: DragEvent, status: TaskStatus) => void;
 }
 
-function KanbanColumn({ title, tasks, isUpdating, onStatusChange }: KanbanColumnProps) {
+function KanbanColumn({
+  title,
+  status,
+  tasks,
+  isUpdating,
+  onStatusChange,
+  onDragStart,
+  onDragOver,
+  onDrop,
+}: KanbanColumnProps) {
   return (
     <div className="flex-1 min-w-[280px]">
       <div className="mb-3 flex items-center justify-between">
@@ -57,10 +70,16 @@ function KanbanColumn({ title, tasks, isUpdating, onStatusChange }: KanbanColumn
           </Badge>
         </div>
       </div>
-      <div className="space-y-2">
+      <div
+        className="space-y-2 min-h-[120px] rounded-lg"
+        onDragOver={onDragOver}
+        onDrop={(event) => onDrop(event, status)}
+      >
         {tasks.map((task) => (
           <Card
             key={task.id}
+            draggable
+            onDragStart={(event) => onDragStart(event, task)}
             className="bg-muted border-border hover:border-indigo-500/50 transition-colors"
           >
             <CardContent className="p-3">
@@ -116,6 +135,8 @@ export function DeveloperProjects() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [activeProjectId, setActiveProjectId] = useState("");
+  const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [draggedTask, setDraggedTask] = useState<Task | null>(null);
 
   const [newTask, setNewTask] = useState({
     title: "",
@@ -186,6 +207,7 @@ export function DeveloperProjects() {
       queryClient.invalidateQueries({ queryKey: ["kanban-tasks", activeProjectId] });
       queryClient.invalidateQueries({ queryKey: ["my-tasks"] });
       setNewTask({ title: "", description: "", priority: "medium" });
+      setShowCreateDialog(false);
       toast({
         title: "Задача создана",
         description: "Новая задача добавлена в бэклог",
@@ -224,6 +246,24 @@ export function DeveloperProjects() {
       description: newTask.description.trim() || undefined,
       priority: newTask.priority,
     });
+  };
+
+  const handleDragStart = (event: DragEvent, task: Task) => {
+    setDraggedTask(task);
+    event.dataTransfer.effectAllowed = "move";
+  };
+
+  const handleDragOver = (event: DragEvent) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+  };
+
+  const handleDrop = (event: DragEvent, status: TaskStatus) => {
+    event.preventDefault();
+    if (draggedTask && draggedTask.status !== status) {
+      updateTaskMutation.mutate({ taskId: draggedTask.id, status });
+    }
+    setDraggedTask(null);
   };
 
   if (loadingProjects) {
@@ -305,61 +345,18 @@ export function DeveloperProjects() {
 
             <Card className="bg-card border-border">
               <CardHeader>
-                <CardTitle className="text-lg">Создать задачу</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="task-title">Название</Label>
-                  <Input
-                    id="task-title"
-                    placeholder="Например: Подготовить пользовательский поток"
-                    value={newTask.title}
-                    onChange={(event) => setNewTask((prev) => ({ ...prev, title: event.target.value }))}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="task-description">Описание</Label>
-                  <Textarea
-                    id="task-description"
-                    rows={3}
-                    placeholder="Кратко опишите задачу"
-                    value={newTask.description}
-                    onChange={(event) => setNewTask((prev) => ({ ...prev, description: event.target.value }))}
-                  />
-                </div>
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="space-y-2">
-                    <Label htmlFor="task-priority">Приоритет</Label>
-                    <select
-                      id="task-priority"
-                      className="h-10 rounded-md border border-border bg-background px-3 text-sm"
-                      value={newTask.priority}
-                      onChange={(event) =>
-                        setNewTask((prev) => ({
-                          ...prev,
-                          priority: event.target.value as TaskPriority,
-                        }))
-                      }
-                    >
-                      <option value="low">Низкий</option>
-                      <option value="medium">Средний</option>
-                      <option value="high">Высокий</option>
-                    </select>
-                  </div>
-                  <Button onClick={handleCreateTask} disabled={createTaskMutation.isPending}>
-                    {createTaskMutation.isPending ? (
-                      <>
-                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        Создание...
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-4 h-4 mr-2" />
-                        Добавить в бэклог
-                      </>
-                    )}
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-lg">Создать задачу</CardTitle>
+                  <Button onClick={() => setShowCreateDialog(true)}>
+                    <Plus className="w-4 h-4 mr-2" />
+                    Новая задача
                   </Button>
                 </div>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm text-muted-foreground">
+                  Создавайте задачи через отдельное окно, чтобы сразу заполнить все данные.
+                </p>
               </CardContent>
             </Card>
 
@@ -373,6 +370,7 @@ export function DeveloperProjects() {
                   <KanbanColumn
                     key={column.key}
                     title={column.title}
+                    status={column.key}
                     tasks={tasksByStatus[column.key]}
                     isUpdating={updateTaskMutation.isPending}
                     onStatusChange={(task, status) => {
@@ -381,6 +379,9 @@ export function DeveloperProjects() {
                       }
                       updateTaskMutation.mutate({ taskId: task.id, status });
                     }}
+                    onDragStart={handleDragStart}
+                    onDragOver={handleDragOver}
+                    onDrop={handleDrop}
                   />
                 ))}
               </div>
@@ -388,6 +389,82 @@ export function DeveloperProjects() {
           </TabsContent>
         ))}
       </Tabs>
+
+      {showCreateDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/70"
+            onClick={() => setShowCreateDialog(false)}
+          />
+          <Card className="relative z-50 w-full max-w-lg">
+            <CardHeader>
+              <CardTitle>Новая задача</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="task-title">Название</Label>
+                <Input
+                  id="task-title"
+                  placeholder="Например: Подготовить пользовательский поток"
+                  value={newTask.title}
+                  onChange={(event) => setNewTask((prev) => ({ ...prev, title: event.target.value }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="task-description">Описание</Label>
+                <Textarea
+                  id="task-description"
+                  rows={3}
+                  placeholder="Кратко опишите задачу"
+                  value={newTask.description}
+                  onChange={(event) => setNewTask((prev) => ({ ...prev, description: event.target.value }))}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="task-priority">Приоритет</Label>
+                <select
+                  id="task-priority"
+                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                  value={newTask.priority}
+                  onChange={(event) =>
+                    setNewTask((prev) => ({
+                      ...prev,
+                      priority: event.target.value as TaskPriority,
+                    }))
+                  }
+                >
+                  <option value="low">Низкий</option>
+                  <option value="medium">Средний</option>
+                  <option value="high">Высокий</option>
+                </select>
+              </div>
+              <div className="flex gap-3">
+                <Button onClick={handleCreateTask} disabled={createTaskMutation.isPending} className="flex-1">
+                  {createTaskMutation.isPending ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Создание...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-4 h-4 mr-2" />
+                      Создать
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowCreateDialog(false)}
+                  className="flex-1"
+                >
+                  Отмена
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

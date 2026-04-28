@@ -70,15 +70,28 @@ export function StudentStartupDetails() {
   });
 
   const tasks = tasksResponse?.data || [];
-  const progress = typeof project?.progress === "number" ? project.progress : 0;
+  const ownerDisplay = useMemo(() => {
+    if (!project) return "";
+    const ownerMember = (members || []).find(
+      (member: any) => String(member.user_id) === String(project.owner_id),
+    );
+    return (
+      ownerMember?.full_name ||
+      ownerMember?.user?.full_name ||
+      ownerMember?.email ||
+      String(project.owner_id).slice(0, 8) + "..."
+    );
+  }, [members, project]);
 
   const taskStats = useMemo(() => {
     const total = tasks.length;
     const done = tasks.filter((task: any) => task.status === "done").length;
     const inProgress = tasks.filter((task: any) => task.status === "in_progress").length;
     const backlog = tasks.filter((task: any) => task.status === "backlog").length;
-    return { total, done, inProgress, backlog };
+    const calculatedProgress = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, inProgress, backlog, calculatedProgress };
   }, [tasks]);
+  const displayProgress = taskStats.calculatedProgress;
 
   if (loadingProject) {
     return (
@@ -162,9 +175,9 @@ export function StudentStartupDetails() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-muted-foreground">Прогресс</span>
-                  <span className="font-semibold">{progress}%</span>
+                  <span className="font-semibold">{displayProgress}%</span>
                 </div>
-                <Progress value={progress} />
+                <Progress value={displayProgress} />
               </div>
 
               <div className="grid md:grid-cols-3 gap-4">
@@ -202,28 +215,41 @@ export function StudentStartupDetails() {
               ) : tasks.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Задач пока нет. Добавьте задачи в Kanban на странице «Мои задачи».</p>
               ) : (
-                tasks.slice(0, 8).map((task: any) => (
-                  <div key={task.id} className="flex items-center justify-between rounded-lg border border-border p-3">
-                    <div className="flex items-center gap-3">
-                      {task.status === "done" ? (
-                        <CheckCircle2 className="w-5 h-5 text-green-500" />
-                      ) : task.status === "in_progress" ? (
-                        <Flag className="w-5 h-5 text-blue-500" />
-                      ) : (
-                        <Flag className="w-5 h-5 text-muted-foreground" />
-                      )}
-                      <div>
-                        <span className="font-medium">{task.title}</span>
-                        {task.description ? (
-                          <p className="text-xs text-muted-foreground">{task.description}</p>
-                        ) : null}
+                tasks.slice(0, 8).map((task: any, index: number) => {
+                  const projectKey = project?.name
+                    ?.split(" ")
+                    .map((w: string) => w[0])
+                    .join("")
+                    .toUpperCase()
+                    .slice(0, 3) || "PRJ";
+                  const taskId = `${projectKey}-${String(index + 1).padStart(3, "0")}`;
+
+                  return (
+                    <div key={task.id} className="flex items-center justify-between rounded-lg border border-border p-3">
+                      <div className="flex items-center gap-3">
+                        {task.status === "done" ? (
+                          <CheckCircle2 className="w-5 h-5 text-green-500" />
+                        ) : task.status === "in_progress" ? (
+                          <Flag className="w-5 h-5 text-blue-500" />
+                        ) : (
+                          <Flag className="w-5 h-5 text-muted-foreground" />
+                        )}
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold text-indigo-600">{taskId}</span>
+                            <span className="font-medium">{task.title}</span>
+                          </div>
+                          {task.description ? (
+                            <p className="text-xs text-muted-foreground">{task.description}</p>
+                          ) : null}
+                        </div>
                       </div>
+                      <Badge variant={task.status === "done" ? "default" : "secondary"}>
+                        {normalizeTaskStatusLabel(task.status)}
+                      </Badge>
                     </div>
-                    <Badge variant={task.status === "done" ? "default" : "secondary"}>
-                      {normalizeTaskStatusLabel(task.status)}
-                    </Badge>
-                  </div>
-                ))
+                  );
+                })
               )}
             </CardContent>
           </Card>
@@ -241,7 +267,7 @@ export function StudentStartupDetails() {
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">Владелец</span>
-                <span className="font-medium">{String(project.owner_id).slice(0, 8)}...</span>
+                <span className="font-medium">{ownerDisplay}</span>
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">Бэклог</span>
@@ -263,17 +289,23 @@ export function StudentStartupDetails() {
                 <p className="text-sm text-muted-foreground">Команда пока не сформирована.</p>
               ) : (
                 members.map((member: any) => {
-                  const shortId = String(member.user_id).slice(0, 2).toUpperCase();
+                  const displayName = member.full_name || member.user?.full_name || member.email || "User";
+                  const initials = displayName
+                    .split(" ")
+                    .map((n: string) => n[0])
+                    .join("")
+                    .toUpperCase()
+                    .slice(0, 2);
                   return (
                     <div key={member.id} className="flex items-center gap-3 rounded-lg border border-border p-3">
                       <Avatar>
                         <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white">
-                          {shortId}
+                          {initials}
                         </AvatarFallback>
                       </Avatar>
                       <div className="flex-1">
-                        <div className="font-medium">Участник #{String(member.user_id).slice(0, 8)}</div>
-                        <div className="text-sm text-muted-foreground capitalize">Роль: {member.role}</div>
+                        <div className="font-medium">{displayName}</div>
+                        <div className="text-sm text-muted-foreground capitalize">{member.role}</div>
                       </div>
                       <Users className="w-4 h-4 text-muted-foreground" />
                     </div>

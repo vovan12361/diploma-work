@@ -82,6 +82,18 @@ interface ChatSafetyView {
   firstDaysWindowDays: number;
 }
 
+interface SearchUser {
+  id: string;
+  full_name?: string | null;
+  email: string;
+  role: string;
+}
+
+interface SearchUsersResponse {
+  data: SearchUser[];
+  count: number;
+}
+
 interface ChatMessageEvent {
   type: string;
   payload?: ChatApiMessage;
@@ -300,6 +312,9 @@ export function MessagesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [userSearchResults, setUserSearchResults] = useState<SearchUser[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState(false);
+  const [isCreatingChat, setIsCreatingChat] = useState(false);
 
   const selectedChat = useMemo(
     () => conversations.find((conversation) => conversation.id === selectedChatId) ?? null,
@@ -319,6 +334,48 @@ export function MessagesPage() {
       );
     });
   }, [conversations, searchQuery]);
+
+  useEffect(() => {
+    if (!authToken) {
+      setUserSearchResults([]);
+      return;
+    }
+
+    const query = searchQuery.trim();
+    if (query.length < 2) {
+      setUserSearchResults([]);
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearchingUsers(true);
+
+    apiRequest<SearchUsersResponse>(
+      `/search/users?keyword=${encodeURIComponent(query)}&limit=5`,
+      authToken,
+    )
+      .then((response) => {
+        if (cancelled) {
+          return;
+        }
+        const filtered = response.data.filter((user) => user.id !== currentUserId);
+        setUserSearchResults(filtered);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setUserSearchResults([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsSearchingUsers(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, searchQuery, currentUserId]);
 
   useEffect(() => {
     if (!authToken) {
@@ -397,7 +454,7 @@ export function MessagesPage() {
 
     let cancelled = false;
 
-    const loadMessagesAndSafety = async () => {
+  const loadMessagesAndSafety = async () => {
       try {
         const [messagesResponse, safetyResponse] = await Promise.all([
           apiRequest<ChatApiMessagesResponse>(
@@ -546,6 +603,40 @@ export function MessagesPage() {
     }
   };
 
+  const handleStartConversation = async (user: SearchUser) => {
+    if (!authToken) {
+      return;
+    }
+
+    setChatError(null);
+    setIsCreatingChat(true);
+
+    try {
+      const conversation = await apiRequest<ChatApiConversation>(
+        "/chat/conversations/direct",
+        authToken,
+        {
+          method: "POST",
+          body: JSON.stringify({ participant_id: user.id }),
+        },
+      );
+      const mappedConversation = mapApiConversation(conversation);
+      setConversations((prev) => {
+        if (prev.some((item) => item.id === mappedConversation.id)) {
+          return prev;
+        }
+        return [mappedConversation, ...prev];
+      });
+      setSelectedChatId(mappedConversation.id);
+      setUserSearchResults([]);
+      setSearchQuery("");
+    } catch {
+      setChatError("Не удалось создать чат. Попробуйте позже.");
+    } finally {
+      setIsCreatingChat(false);
+    }
+  };
+
   return (
     <div className="flex h-[calc(100vh-4rem)]">
       {/* Conversations List */}
@@ -561,6 +652,39 @@ export function MessagesPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
+          {authToken && searchQuery.trim().length >= 2 && (
+            <div className="mt-3 space-y-2">
+              {isSearchingUsers ? (
+                <p className="text-xs text-muted-foreground">Поиск пользователей...</p>
+              ) : userSearchResults.length > 0 ? (
+                <div className="space-y-2">
+                  <p className="text-xs uppercase text-muted-foreground">Пользователи</p>
+                  {userSearchResults.map((user) => (
+                    <button
+                      key={user.id}
+                      onClick={() => handleStartConversation(user)}
+                      className="w-full flex items-center justify-between rounded-lg border border-border px-3 py-2 text-left hover:bg-muted/50 transition-colors"
+                      disabled={isCreatingChat}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">
+                          {user.full_name || user.email}
+                        </p>
+                        <p className="text-xs text-muted-foreground capitalize">
+                          {user.role}
+                        </p>
+                      </div>
+                      <span className="text-xs text-indigo-600">
+                        {isCreatingChat ? "..." : "Начать чат"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">Пользователи не найдены.</p>
+              )}
+            </div>
+          )}
         </div>
 
         <ScrollArea className="flex-1">

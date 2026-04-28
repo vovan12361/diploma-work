@@ -352,6 +352,50 @@ export const searchAPI = {
   },
 };
 
+// Chat API
+export const chatAPI = {
+  getConversations: async (params?: {
+    skip?: number;
+    limit?: number;
+  }) => {
+    const response = await apiClient.get('/chat/conversations', { params });
+    return response.data;
+  },
+
+  getOrCreateDirect: async (participantId: string) => {
+    const response = await apiClient.post('/chat/conversations/direct', {
+      participant_id: participantId,
+    });
+    return response.data;
+  },
+
+  getMessages: async (conversationId: string, params?: {
+    skip?: number;
+    limit?: number;
+  }) => {
+    const response = await apiClient.get(
+      `/chat/conversations/${conversationId}/messages`,
+      { params },
+    );
+    return response.data;
+  },
+
+  sendMessage: async (conversationId: string, content: string) => {
+    const response = await apiClient.post(
+      `/chat/conversations/${conversationId}/messages`,
+      { content },
+    );
+    return response.data;
+  },
+
+  getSafety: async (conversationId: string) => {
+    const response = await apiClient.get(
+      `/chat/conversations/${conversationId}/safety`,
+    );
+    return response.data;
+  },
+};
+
 // Admin API
 export const adminAPI = {
   getUsersAnalytics: async () => {

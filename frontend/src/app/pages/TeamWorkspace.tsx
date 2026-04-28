@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
@@ -7,7 +7,7 @@ import { Badge } from "../components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/animate-ui/components/radix/tabs";
 import { Avatar, AvatarFallback } from "../components/ui/avatar";
 import { Progress } from "../components/ui/progress";
-import { LayoutDashboard, CheckSquare, GitBranch, Cloud, MessageSquare, FileText, Users, Loader2, AlertCircle } from "lucide-react";
+import { LayoutDashboard, CheckSquare, GitBranch, Cloud, MessageSquare, FileText, Users, Loader2, AlertCircle, X } from "lucide-react";
 import { projectsAPI, tasksAPI, teamsAPI } from "@/lib/api";
 
 export function TeamWorkspace() {
@@ -18,6 +18,7 @@ export function TeamWorkspace() {
   const projectsPath = isCompanyView ? "/company/projects" : "/student/projects";
   const invitePath = isCompanyView ? "/company/leaders" : "/student/team";
   const messagesPath = isCompanyView ? "/company/messages" : "/student/messages";
+  const [selectedTask, setSelectedTask] = useState<any>(null);
 
   const {
     data: project,
@@ -42,14 +43,25 @@ export function TeamWorkspace() {
   });
 
   const tasks = tasksData?.data || [];
-  const progress = typeof project?.progress === "number" ? project.progress : 0;
+
+  const getTaskId = (taskIndex: number) => {
+    const projectKey = project?.name
+      ?.split(" ")
+      .map((word: string) => word[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 3) || "PRJ";
+    return `${projectKey}-${String(taskIndex + 1).padStart(3, "0")}`;
+  };
 
   const taskStats = useMemo(() => {
     const total = tasks.length;
     const done = tasks.filter((task: any) => task.status === "done").length;
     const inProgress = tasks.filter((task: any) => task.status === "in_progress").length;
-    return { total, done, inProgress };
+    const calculatedProgress = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, inProgress, calculatedProgress };
   }, [tasks]);
+  const displayProgress = taskStats.calculatedProgress;
 
   if (loadingProject) {
     return (
@@ -107,17 +119,26 @@ export function TeamWorkspace() {
             <p className="text-sm text-muted-foreground">Участники команды еще не добавлены.</p>
           ) : (
             <div className="flex gap-3 flex-wrap">
-              {members.map((member: any) => (
-                <div key={member.id} className="flex flex-col items-center gap-2">
-                  <Avatar className="w-12 h-12">
-                    <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white">
-                      {String(member.user_id).slice(0, 2).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <span className="text-xs text-muted-foreground">{String(member.user_id).slice(0, 8)}</span>
-                  <Badge variant="outline" className="text-xs capitalize">{member.role}</Badge>
-                </div>
-              ))}
+              {members.map((member: any) => {
+                const displayName = member.full_name || member.user?.full_name || member.email || "User";
+                const initials = displayName
+                  .split(" ")
+                  .map((n: string) => n[0])
+                  .join("")
+                  .toUpperCase()
+                  .slice(0, 2);
+                return (
+                  <div key={member.id} className="flex flex-col items-center gap-2">
+                    <Avatar className="w-12 h-12">
+                      <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white text-xs font-semibold">
+                        {initials}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="text-xs text-center max-w-[60px] truncate">{displayName}</span>
+                    <Badge variant="outline" className="text-xs capitalize">{member.role}</Badge>
+                  </div>
+                );
+              })}
             </div>
           )}
         </CardContent>
@@ -161,9 +182,9 @@ export function TeamWorkspace() {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-sm text-muted-foreground">Общий прогресс</span>
-                    <span className="font-semibold">{progress}%</span>
+                    <span className="font-semibold">{displayProgress}%</span>
                   </div>
-                  <Progress value={progress} />
+                  <Progress value={displayProgress} />
                 </div>
                 <div className="grid grid-cols-3 gap-4 pt-4 border-t border-border">
                   <div>
@@ -209,10 +230,17 @@ export function TeamWorkspace() {
                 <p className="text-muted-foreground">Задачи не найдены. Добавьте их в Kanban.</p>
               ) : (
                 <div className="space-y-3">
-                  {tasks.map((task: any) => (
-                    <div key={task.id} className="flex items-center justify-between p-3 border border-border rounded-lg">
-                      <div>
-                        <p className="font-medium">{task.title}</p>
+                  {tasks.map((task: any, index: number) => (
+                    <div
+                      key={task.id}
+                      onClick={() => setSelectedTask(task)}
+                      className="flex items-center justify-between p-3 border border-border rounded-lg cursor-pointer hover:bg-muted transition-colors"
+                    >
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-indigo-600">{getTaskId(index)}</span>
+                          <p className="font-medium">{task.title}</p>
+                        </div>
                         <p className="text-sm text-muted-foreground">{task.description || "Без описания"}</p>
                       </div>
                       <Badge variant="outline" className="capitalize">{task.status}</Badge>
@@ -268,6 +296,98 @@ export function TeamWorkspace() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {selectedTask && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/50"
+            onClick={() => setSelectedTask(null)}
+          />
+          <Card className="relative z-50 w-full max-w-lg">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <CardTitle className="flex items-center gap-2">
+                <span className="text-sm font-semibold text-indigo-600">
+                  {getTaskId(tasks.indexOf(selectedTask))}
+                </span>
+                {selectedTask.title}
+              </CardTitle>
+              <button
+                onClick={() => setSelectedTask(null)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <p className="text-sm text-muted-foreground mb-1">Описание</p>
+                <p className="text-sm">{selectedTask.description || "Нет описания"}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-sm text-muted-foreground mb-1">Статус</p>
+                  <Badge variant="outline" className="capitalize">
+                    {selectedTask.status}
+                  </Badge>
+                </div>
+                <div>
+                  <p className="text-sm text-muted-foreground mb-1">Приоритет</p>
+                  <Badge variant="outline" className="capitalize">
+                    {selectedTask.priority ?? "medium"}
+                  </Badge>
+                </div>
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground mb-2">Исполнитель</p>
+                {selectedTask.assignee_id ? (
+                  <div className="flex items-center gap-2">
+                    <Avatar className="w-8 h-8">
+                      <AvatarFallback className="bg-gradient-to-br from-indigo-500 to-purple-600 text-white text-xs">
+                        {selectedTask.assignee_name?.split(" ").map((n: string) => n[0]).join("").slice(0, 2) || "U"}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="text-sm">{selectedTask.assignee_name || "Неизвестно"}</span>
+                  </div>
+                ) : (
+                  <span className="text-sm text-muted-foreground">Не назначен</span>
+                )}
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground mb-2">Создатель</p>
+                {selectedTask.creator_id ? (
+                  <div className="flex items-center gap-2">
+                    <Avatar className="w-8 h-8">
+                      <AvatarFallback className="bg-gradient-to-br from-blue-500 to-cyan-600 text-white text-xs">
+                        {selectedTask.creator_name?.split(" ").map((n: string) => n[0]).join("").slice(0, 2) || "U"}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="text-sm">{selectedTask.creator_name || "Неизвестно"}</span>
+                  </div>
+                ) : (
+                  <span className="text-sm text-muted-foreground">Система</span>
+                )}
+              </div>
+              <div>
+                <p className="text-sm text-muted-foreground mb-1">Создано</p>
+                <p className="text-sm">
+                  {selectedTask.created_at
+                    ? new Date(selectedTask.created_at).toLocaleDateString("ru-RU", {
+                        year: "numeric",
+                        month: "long",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : "Неизвестно"}
+                </p>
+              </div>
+              <Button variant="outline" className="w-full" onClick={() => setSelectedTask(null)}>
+                Закрыть
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 }
