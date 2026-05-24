@@ -129,6 +129,50 @@ def test_update_task_status(
     assert content["status"] == "in_progress"
 
 
+def test_update_task_status_done(
+    client: TestClient, superuser_token_headers: dict[str, str]
+) -> None:
+    # Create a project
+    project_data = {
+        "name": "Task Done Test",
+        "description": "Test",
+        "type": "startup",
+        "status": "active",
+    }
+    project_response = client.post(
+        f"{settings.API_V1_STR}/projects/",
+        headers=superuser_token_headers,
+        json=project_data,
+    )
+    project = project_response.json()
+
+    # Create a task
+    task_data = {
+        "title": "Done Status Test",
+        "description": "Test",
+        "status": "backlog",
+        "priority": "medium",
+        "project_id": project["id"],
+    }
+    task_response = client.post(
+        f"{settings.API_V1_STR}/tasks/",
+        headers=superuser_token_headers,
+        json=task_data,
+    )
+    task = task_response.json()
+
+    # Update task status to done
+    update_data = {"status": "done"}
+    response = client.patch(
+        f"{settings.API_V1_STR}/tasks/{task['id']}",
+        headers=superuser_token_headers,
+        json=update_data,
+    )
+    assert response.status_code == 200
+    content = response.json()
+    assert content["status"] == "done"
+
+
 def test_assign_task(
     client: TestClient, superuser_token_headers: dict[str, str]
 ) -> None:

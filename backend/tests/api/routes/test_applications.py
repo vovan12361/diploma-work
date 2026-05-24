@@ -197,3 +197,11 @@ def test_accept_application(
     assert response.status_code == 200
     content = response.json()
     assert content["status"] == "accepted"
+
+    team_response = client.get(
+        f"{settings.API_V1_STR}/projects/{project['id']}/team/",
+        headers=superuser_token_headers,
+    )
+    assert team_response.status_code == 200
+    members = team_response.json()
+    assert any(member["user_id"] == application["user_id"] for member in members)

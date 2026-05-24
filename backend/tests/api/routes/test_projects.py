@@ -1,10 +1,8 @@
 import uuid
 
 from fastapi.testclient import TestClient
-from sqlmodel import Session
 
 from app.core.config import settings
-from app.models import ProjectType, ProjectStatus, User
 
 
 def test_create_project(
@@ -49,7 +47,7 @@ def test_read_projects(
         headers=superuser_token_headers,
         json=data,
     )
-    
+
     # Read all projects
     response = client.get(
         f"{settings.API_V1_STR}/projects/",
@@ -77,7 +75,7 @@ def test_read_projects_with_filter(
         headers=superuser_token_headers,
         json=startup_data,
     )
-    
+
     # Create outsource project
     outsource_data = {
         "name": "Outsource Filter Test",
@@ -90,7 +88,7 @@ def test_read_projects_with_filter(
         headers=superuser_token_headers,
         json=outsource_data,
     )
-    
+
     # Filter by type=startup
     response = client.get(
         f"{settings.API_V1_STR}/projects/?type=startup",
@@ -120,7 +118,7 @@ def test_read_project(
         json=data,
     )
     created_project = create_response.json()
-    
+
     # Read the project
     response = client.get(
         f"{settings.API_V1_STR}/projects/{created_project['id']}",
@@ -158,7 +156,7 @@ def test_update_project(
         json=data,
     )
     created_project = create_response.json()
-    
+
     # Update the project
     update_data = {
         "description": "Updated description",
@@ -194,14 +192,14 @@ def test_delete_project(
         json=data,
     )
     created_project = create_response.json()
-    
+
     # Delete the project
     response = client.delete(
         f"{settings.API_V1_STR}/projects/{created_project['id']}",
         headers=superuser_token_headers,
     )
     assert response.status_code == 200
-    
+
     # Verify it's deleted
     get_response = client.get(
         f"{settings.API_V1_STR}/projects/{created_project['id']}",
@@ -227,14 +225,14 @@ def test_project_ownership(
     )
     assert create_response.status_code == 200
     created_project = create_response.json()
-    
+
     # Normal user can read their own project
     response = client.get(
         f"{settings.API_V1_STR}/projects/{created_project['id']}",
         headers=normal_user_token_headers,
     )
     assert response.status_code == 200
-    
+
     # Normal user can update their own project
     update_data = {"description": "Updated by owner"}
     response = client.patch(
